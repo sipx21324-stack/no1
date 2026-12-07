@@ -1,0 +1,193 @@
+package club.no1.tvlauncher
+
+import android.os.Bundle
+import android.os.Handler
+import android.os.Looper
+import android.view.KeyEvent
+import android.view.View
+import android.view.WindowManager
+import android.widget.Button
+import android.widget.EditText
+import android.widget.LinearLayout
+import android.widget.TextView
+import android.widget.Toast
+import androidx.appcompat.app.AlertDialog
+import androidx.appcompat.app.AppCompatActivity
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import org.json.JSONObject
+
+class MainActivity : AppCompatActivity() {
+    private lateinit var config: StationConfig
+    private lateinit var api: ApiClient
+    private val scope = CoroutineScope(Dispatchers.Main + Job())
+    private val handler = Handler(Looper.getMainLooper())
+    private var locked = true
+
+    private lateinit var lockPanel: LinearLayout
+    private lateinit var playingPanel: LinearLayout
+    private lateinit var statusText: TextView
+    private lateinit var networkText: TextView
+    private lateinit var gamesText: TextView
+    private lateinit var playingText: TextView
+    private lateinit var usernameInput: EditText
+    private lateinit var passwordInput: EditText
+
+    private val heartbeat = object : Runnable {
+        override fun run() {
+            scope.launch { beat() }
+            handler.postDelayed(this, 15_000)
+        }
+    }
+
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+        setContentView(R.layout.activity_main)
+
+        lockPanel = findViewById(R.id.lockPanel)
+        playingPanel = findViewById(R.id.playingPanel)
+        statusText = findViewById(R.id.statusText)
+        networkText = findViewById(R.id.networkText)
+        gamesText = findViewById(R.id.gamesText)
+        playingText = findViewById(R.id.playingText)
+        usernameInput = findViewById(R.id.usernameInput)
+        passwordInput = findViewById(R.id.passwordInput)
+
+        try {
+            config = StationConfig.load(this)
+            api = ApiClient(this, config)
+        } catch (error: Exception) {
+            statusText.text = "station.json پیدا نشد: ${error.message}"
+            return
+        }
+
+        findViewById<Button>(R.id.loginButton).setOnClickListener { scope.launch { login() } }
+        findViewById<Button>(R.id.logoutButton).setOnClickListener { scope.launch { logout() } }
+        findViewById<Button>(R.id.endSessionButton).setOnClickListener { scope.launch { logout() } }
+        findViewById<Button>(R.id.staffButton).setOnClickListener { askStaffExit() }
+
+        showLocked("تلویزیون قفل است. برای بازی وارد شوید.")
+        TvPower.sleep(this)
+        handler.post(heartbeat)
+    }
+
+    override fun onDestroy() {
+        handler.removeCallbacks(heartbeat)
+        super.onDestroy()
+    }
+
+    override fun onBackPressed() {
+        // Keep kiosk locked. Staff exit uses the button + PIN.
+    }
+
+    override fun onKeyDown(keyCode: Int, event: KeyEvent?): Boolean {
+        if (keyCode == KeyEvent.KEYCODE_HOME || keyCode == KeyEvent.KEYCODE_APP_SWITCH) {
+            return true
+        }
+        return super.onKeyDown(keyCode, event)
+    }
+
+    private suspend fun login() {
+        val user = usernameInput.text.toString().trim()
+        val pass = passwordInput.text.toString()
+        val result = withContext(Dispatchers.IO) {
+            api.post(
+                "login",
+                JSONObject().put("username", user).put("password", pass)
+            )
+        }
+        passwordInput.setText("")
+        updateNetwork()
+        applyCatalog(result.optJSONObject("catalog"))
+        if (result.optInt("_status") == 200 && result.optBoolean("lock") == false) {
+            locked = false
+            TvPower.wake(this)
+            lockPanel.visibility = View.GONE
+            playingPanel.visibility = View.VISIBLE
+            val balance = result.optLong("balance")
+            val name = result.optString("displayName", user)
+            playingText.text = "در حال بازی · $name · مانده $balance"
+            statusText.text = "باز"
+            return
+        }
+        showLocked(result.optString("error", "ورود انجام نشد"))
+    }
+
+    private suspend fun logout() {
+        withContext(Dispatchers.IO) { api.post("logout") }
+        showLocked("تلویزیون قفل شد و به خواب رفت.")
+        TvPower.sleep(this)
+    }
+
+    private suspend fun beat() {
+        val result = withContext(Dispatchers.IO) { api.post("heartbeat") }
+        updateNetwork()
+        applyCatalog(result.optJSONObject("catalog"))
+        if (result.optBoolean("lock", true) && !locked) {
+            showLocked("شارژ تمام شد یا سشن بسته شد.")
+            TvPower.sleep(this)
+        }
+    }
+
+    private fun showLocked(message: String) {
+        locked = true
+        lockPanel.visibility = View.VISIBLE
+        playingPanel.visibility = View.GONE
+        statusText.text = message
+        updateNetwork()
+    }
+
+    private fun updateNetwork() {
+        val ips = api.localIps().joinToString(", ").ifBlank { "—" }
+        val mode = when (api.linkMode) {
+            "lan" -> "شبکه داخلی"
+            "wan" -> "اینترنت"
+            else -> "آفلاین"
+        }
+        networkText.text = "ایستگاه: ${config.stationCode}\n$mode · ${api.activeServer}\nIP: $ips"
+    }
+
+    private fun applyCatalog(catalog: JSONObject?) {
+        if (catalog == null) {
+            gamesText.text = "فهرست بازی از ERP نیامد."
+            return
+        }
+        val categories = catalog.optJSONArray("categories") ?: return
+        val lines = mutableListOf<String>()
+        for (i in 0 until categories.length()) {
+            val category = categories.getJSONObject(i)
+            val games = category.optJSONArray("games")
+            val names = mutableListOf<String>()
+            if (games != null) {
+                for (g in 0 until games.length()) {
+                    names += games.getJSONObject(g).optString("name")
+                }
+            }
+            lines += "${category.optString("nameFa")}: ${names.joinToString("، ").ifBlank { "—" }}"
+        }
+        gamesText.text = lines.joinToString("\n").ifBlank { "بازی‌ای ثبت نشده است." }
+    }
+
+    private fun askStaffExit() {
+        val input = EditText(this).apply {
+            hint = getString(R.string.staff_pin_hint)
+            inputType = android.text.InputType.TYPE_CLASS_TEXT or android.text.InputType.TYPE_TEXT_VARIATION_PASSWORD
+        }
+        AlertDialog.Builder(this)
+            .setTitle(R.string.staff_exit)
+            .setView(input)
+            .setPositiveButton(R.string.confirm) { _, _ ->
+                if (input.text.toString() == config.staffPin) {
+                    finishAffinity()
+                } else {
+                    Toast.makeText(this, "رمز اشتباه است", Toast.LENGTH_SHORT).show()
+                }
+            }
+            .setNegativeButton(android.R.string.cancel, null)
+            .show()
+    }
+}

@@ -1,0 +1,6 @@
+{
+  "server": "http://45.146.241.163:3000",
+  "stationCode": "pc-01",
+  "token": "PASTE_STATION_TOKEN",
+  "staffPin": "CHANGE_ME"
+}

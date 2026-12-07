@@ -1,0 +1,13 @@
+node_modules/
+.next/
+.next-prev/
+.next.bak/
+tools/
+.env
+*.tsbuildinfo
+__pycache__/
+*.pyc
+agents/config/fridge.json
+agents/android-tv/local.properties
+agents/android-tv/.gradle/
+agents/android-tv/app/build/

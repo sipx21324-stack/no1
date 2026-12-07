@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">NO1 PS5 TV</string>
+    <string name="club_title">NO1 TECH CLUB</string>
+    <string name="locked_hint">تلویزیون قفل است. برای بازی وارد شوید.</string>
+    <string name="username">نام کاربری</string>
+    <string name="password">رمز عبور</string>
+    <string name="login">ورود و روشن کردن تلویزیون</string>
+    <string name="logout">پایان بازی و خواب تلویزیون</string>
+    <string name="staff_exit">خروج مسئول</string>
+    <string name="staff_pin_hint">رمز خروج مسئول</string>
+    <string name="confirm">تأیید</string>
+</resources>

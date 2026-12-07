@@ -5,7 +5,8 @@ plugins {
 
 android {
     namespace = "club.no1.tvlauncher"
-    compileSdk = 34
+    compileSdk = 35
+    buildToolsVersion = "35.0.0"
 
     defaultConfig {
         applicationId = "club.no1.tvlauncher"

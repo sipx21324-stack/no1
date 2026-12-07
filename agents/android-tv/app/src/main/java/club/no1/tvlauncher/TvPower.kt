@@ -8,19 +8,28 @@ import android.view.KeyEvent
 import android.view.View
 
 /**
- * Puts the TV panel to sleep / wakes it when the box supports CEC or key injection.
- * Always shows the lock UI regardless. Sleep is best-effort on stock Android TV.
+ * Blanks or wakes the panel without cutting the box off the network.
+ * KEYCODE_POWER and CEC standby on this R4G drop Wi-Fi, so the ERP
+ * would no longer be able to reach the station.
  */
 object TvPower {
     fun sleep(activity: Activity) {
         inject(activity, KeyEvent.KEYCODE_SLEEP)
-        inject(activity, KeyEvent.KEYCODE_POWER)
-        tryCec(activity, powerOn = false)
     }
 
     fun wake(activity: Activity) {
+        if (android.os.Build.VERSION.SDK_INT >= 27) {
+            activity.setTurnScreenOn(true)
+            activity.setShowWhenLocked(true)
+        }
+        val pm = activity.getSystemService(Context.POWER_SERVICE) as android.os.PowerManager
+        @Suppress("DEPRECATION")
+        val bright = pm.newWakeLock(
+            android.os.PowerManager.SCREEN_BRIGHT_WAKE_LOCK or android.os.PowerManager.ACQUIRE_CAUSES_WAKEUP,
+            "no1:tv-wake"
+        )
+        bright.acquire(4_000)
         inject(activity, KeyEvent.KEYCODE_WAKEUP)
-        tryCec(activity, powerOn = true)
         activity.window.decorView.systemUiVisibility =
             View.SYSTEM_UI_FLAG_FULLSCREEN or
                 View.SYSTEM_UI_FLAG_HIDE_NAVIGATION or
@@ -48,20 +57,4 @@ object TvPower {
         }
     }
 
-    private fun tryCec(context: Context, powerOn: Boolean) {
-        try {
-            val clazz = Class.forName("android.hardware.hdmi.HdmiControlManager")
-            val service = context.getSystemService("hdmi_control") ?: return
-            if (powerOn) {
-                val method = clazz.methods.firstOrNull { it.name == "setStandbyMode" && it.parameterTypes.size == 1 }
-                method?.invoke(service, false)
-            } else {
-                val method = clazz.methods.firstOrNull { it.name == "setStandbyMode" && it.parameterTypes.size == 1 }
-                method?.invoke(service, true)
-                val off = clazz.methods.firstOrNull { it.name.contains("powerOff", ignoreCase = true) }
-                off?.invoke(service)
-            }
-        } catch (_: Exception) {
-        }
-    }
 }

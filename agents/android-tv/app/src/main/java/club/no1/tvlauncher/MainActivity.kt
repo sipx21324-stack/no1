@@ -3,6 +3,7 @@ package club.no1.tvlauncher
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
+import android.os.PowerManager
 import android.view.KeyEvent
 import android.view.View
 import android.view.WindowManager
@@ -36,6 +37,8 @@ class MainActivity : AppCompatActivity() {
     private lateinit var usernameInput: EditText
     private lateinit var passwordInput: EditText
 
+    private var cpuLock: PowerManager.WakeLock? = null
+
     private val heartbeat = object : Runnable {
         override fun run() {
             scope.launch { beat() }
@@ -46,6 +49,14 @@ class MainActivity : AppCompatActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+        if (android.os.Build.VERSION.SDK_INT >= 27) {
+            setTurnScreenOn(true)
+            setShowWhenLocked(true)
+        }
+        @Suppress("DEPRECATION")
+        cpuLock = (getSystemService(POWER_SERVICE) as PowerManager)
+            .newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "no1:station")
+            .apply { setReferenceCounted(false); acquire() }
         setContentView(R.layout.activity_main)
 
         lockPanel = findViewById(R.id.lockPanel)
@@ -71,12 +82,13 @@ class MainActivity : AppCompatActivity() {
         findViewById<Button>(R.id.staffButton).setOnClickListener { askStaffExit() }
 
         showLocked("تلویزیون قفل است. برای بازی وارد شوید.")
-        TvPower.sleep(this)
+        TvPower.wake(this)
         handler.post(heartbeat)
     }
 
     override fun onDestroy() {
         handler.removeCallbacks(heartbeat)
+        cpuLock?.let { if (it.isHeld) it.release() }
         super.onDestroy()
     }
 
@@ -127,8 +139,20 @@ class MainActivity : AppCompatActivity() {
         val result = withContext(Dispatchers.IO) { api.post("heartbeat") }
         updateNetwork()
         applyCatalog(result.optJSONObject("catalog"))
-        if (result.optBoolean("lock", true) && !locked) {
-            showLocked("شارژ تمام شد یا سشن بسته شد.")
+        val serverLocked = result.optBoolean("lock", true)
+        if (!serverLocked) {
+            val name = result.optString("displayName")
+            val balance = result.optLong("balance")
+            if (locked) TvPower.wake(this)
+            locked = false
+            lockPanel.visibility = View.GONE
+            playingPanel.visibility = View.VISIBLE
+            playingText.text = if (name.isNotBlank()) "در حال بازی · $name · مانده $balance" else "سشن از ERP باز شد"
+            statusText.text = "باز"
+            return
+        }
+        if (!locked) {
+            showLocked(result.optString("error", "شارژ تمام شد یا سشن بسته شد."))
             TvPower.sleep(this)
         }
     }

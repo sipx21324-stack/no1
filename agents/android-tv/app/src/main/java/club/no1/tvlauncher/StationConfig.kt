@@ -14,6 +14,7 @@ data class StationConfig(
     companion object {
         fun load(context: Context): StationConfig {
             val candidates = listOf(
+                File(context.filesDir, "station.json"),
                 File(context.getExternalFilesDir(null), "station.json"),
                 File("/sdcard/Download/NO1-station.json"),
                 File("/sdcard/Download/station.json"),

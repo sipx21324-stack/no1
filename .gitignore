@@ -11,3 +11,8 @@ agents/config/fridge.json
 agents/android-tv/local.properties
 agents/android-tv/.gradle/
 agents/android-tv/app/build/
+agents/windows-csharp/bin/
+agents/windows-csharp/obj/
+agents/windows-csharp/station.json
+agents/windows-csharp/*.user
+agents/windows-csharp/cache/

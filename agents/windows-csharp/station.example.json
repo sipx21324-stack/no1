@@ -1,0 +1,7 @@
+{
+  "server": "http://SERVER:3000",
+  "lanServer": "",
+  "stationCode": "pc-01",
+  "token": "REPLACE_ME",
+  "staffPin": "919763"
+}

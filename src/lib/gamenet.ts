@@ -71,8 +71,25 @@ async function endSession(
   await client.query(
     `UPDATE gamenet_stations
      SET lock_state = 'locked', current_session_id = NULL
-     WHERE id = $1`,
-    [stationId]
+     WHERE id = $1 OR current_session_id = $2`,
+    [stationId, sessionId]
+  );
+}
+
+async function mirrorSessionToLiveTv(
+  client: { query: (sql: string, params?: unknown[]) => Promise<unknown> },
+  sourceStationId: number,
+  sessionId: number,
+  lockState: "open" | "paused"
+) {
+  await client.query(
+    `UPDATE gamenet_stations
+     SET lock_state = $1, current_session_id = $2
+     WHERE last_os = 'android-tv'
+       AND last_heartbeat_at > now() - interval '3 minutes'
+       AND id <> $3
+       AND (current_session_id IS NULL OR current_session_id = $2)`,
+    [lockState, sessionId, sourceStationId]
   );
 }
 
@@ -868,6 +885,7 @@ export async function staffOpenStation(input: {
        WHERE id = $1`,
       [station.id, session.rows[0].id]
     );
+    await mirrorSessionToLiveTv(client, station.id, session.rows[0].id, "open");
     await client.query("COMMIT");
     return {
       code: clean,
@@ -907,13 +925,19 @@ export async function setStationPause(code: string, paused: boolean) {
         `UPDATE gamenet_sessions SET status = 'paused' WHERE id = $1 AND status IN ('active', 'paused')`,
         [row.current_session_id]
       );
-      await client.query(`UPDATE gamenet_stations SET lock_state = 'paused' WHERE id = $1`, [row.id]);
+      await client.query(
+        `UPDATE gamenet_stations SET lock_state = 'paused' WHERE id = $1 OR current_session_id = $2`,
+        [row.id, row.current_session_id]
+      );
     } else {
       await client.query(
         `UPDATE gamenet_sessions SET status = 'active' WHERE id = $1 AND status IN ('active', 'paused')`,
         [row.current_session_id]
       );
-      await client.query(`UPDATE gamenet_stations SET lock_state = 'open' WHERE id = $1`, [row.id]);
+      await client.query(
+        `UPDATE gamenet_stations SET lock_state = 'open' WHERE id = $1 OR current_session_id = $2`,
+        [row.id, row.current_session_id]
+      );
     }
     await client.query("COMMIT");
     return { code: clean, paused };

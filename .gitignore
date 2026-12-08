@@ -2,6 +2,9 @@ node_modules/
 .next/
 .next-prev/
 .next.bak/
+.next-old/
+.next-build/
+public/
 tools/
 .env
 *.tsbuildinfo

@@ -7,7 +7,7 @@ namespace No1Launcher.Services;
 
 public sealed class ErpClient
 {
-    public const string LauncherVersion = "1";
+    public const string LauncherVersion = "1.1-perf";
 
     private static readonly JsonSerializerOptions JsonOptions = new()
     {
@@ -22,7 +22,10 @@ public sealed class ErpClient
         _network = network;
     }
 
-    public async Task<AgentResult> SendAsync(Dictionary<string, object?> payload, CancellationToken ct = default)
+    public async Task<AgentResult> SendAsync(
+        Dictionary<string, object?> payload,
+        PerfReport? perf = null,
+        CancellationToken ct = default)
     {
         payload["hostname"] = Environment.MachineName;
         payload["os"] = "windows";
@@ -34,6 +37,23 @@ public sealed class ErpClient
             _ => "offline"
         };
         payload["launcherVersion"] = LauncherVersion;
+        if (perf is not null)
+        {
+            payload["perf"] = new Dictionary<string, object?>
+            {
+                ["engine"] = perf.Engine,
+                ["networkMs"] = perf.NetworkMs,
+                ["networkOk"] = perf.NetworkOk,
+                ["networkLabel"] = perf.NetworkLabel,
+                ["gpuName"] = perf.GpuName,
+                ["gpuUtil"] = perf.GpuUtil,
+                ["gpuTempC"] = perf.GpuTempC,
+                ["vramUsedMb"] = perf.VramUsedMb,
+                ["vramTotalMb"] = perf.VramTotalMb,
+                ["gpuLabel"] = perf.GpuLabel,
+                ["summary"] = perf.Summary
+            };
+        }
 
         if (_network.LinkMode == LinkMode.Offline || string.IsNullOrWhiteSpace(_network.ActiveServer))
         {

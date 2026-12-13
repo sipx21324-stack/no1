@@ -16,3 +16,12 @@ agents/windows-csharp/obj/
 agents/windows-csharp/station.json
 agents/windows-csharp/*.user
 agents/windows-csharp/cache/
+agents/windows-admin/bin/
+agents/windows-admin/obj/
+agents/windows-admin/*.user
+agents/windows-install/station.json
+agents/windows-install/*.exe
+agents/windows-install/*.dll
+agents/windows-install/*.pdb
+agents/windows-install/*.zip
+agents/windows-install/No1Launcher.*

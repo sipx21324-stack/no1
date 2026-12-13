@@ -29,7 +29,13 @@ object TvPower {
             "no1:tv-wake"
         )
         bright.acquire(4_000)
-        inject(activity, KeyEvent.KEYCODE_WAKEUP)
+        // Do not inject KEYCODE_WAKEUP on this R4G: it hands the panel
+        // back to HDMI/CEC (PS5) and the ERP lock/open UI disappears.
+        activity.window.addFlags(
+            android.view.WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON or
+                android.view.WindowManager.LayoutParams.FLAG_TURN_SCREEN_ON or
+                android.view.WindowManager.LayoutParams.FLAG_SHOW_WHEN_LOCKED
+        )
         activity.window.decorView.systemUiVisibility =
             View.SYSTEM_UI_FLAG_FULLSCREEN or
                 View.SYSTEM_UI_FLAG_HIDE_NAVIGATION or

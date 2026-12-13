@@ -109,6 +109,20 @@ async function chargeMinute(
   return { ok: true, balance: next };
 }
 
+export type StationPerf = {
+  engine?: string;
+  networkMs?: number | null;
+  networkOk?: boolean;
+  networkLabel?: string;
+  gpuName?: string;
+  gpuUtil?: number | null;
+  gpuTempC?: number | null;
+  vramUsedMb?: number | null;
+  vramTotalMb?: number | null;
+  gpuLabel?: string;
+  summary?: string;
+};
+
 export async function agentHeartbeat(input: {
   code: string;
   token: string;
@@ -120,6 +134,7 @@ export async function agentHeartbeat(input: {
     linkMode?: string;
     launcherVersion?: string;
   };
+  perf?: StationPerf;
 }): Promise<{ status: number; body: Record<string, unknown> }> {
   const known = await loadStation(input.code, input.token);
   if (!known) return { status: 401, body: { error: "ایستگاه یا رمز عامل نامعتبر است" } };
@@ -220,6 +235,8 @@ export async function agentHeartbeat(input: {
 
     const network = input.network;
     const localIps = (network?.localIps ?? []).map((ip) => ip.trim()).filter(Boolean).slice(0, 8);
+    const perf = input.perf;
+    const perfJson = perf ? JSON.stringify(perf) : null;
     await client.query(
       `UPDATE gamenet_stations
        SET last_heartbeat_at = now(), last_ip = $2, lock_state = $3,
@@ -227,7 +244,12 @@ export async function agentHeartbeat(input: {
            last_os = COALESCE($5, last_os),
            local_ips = COALESCE($6, local_ips),
            link_mode = COALESCE($7, link_mode),
-           launcher_version = COALESCE($8, launcher_version)
+           launcher_version = COALESCE($8, launcher_version),
+           last_perf_json = COALESCE($9, last_perf_json),
+           last_network_ms = COALESCE($10, last_network_ms),
+           last_gpu_util = COALESCE($11, last_gpu_util),
+           last_gpu_temp_c = COALESCE($12, last_gpu_temp_c),
+           last_perf_engine = COALESCE($13, last_perf_engine)
        WHERE id = $1`,
       [
         known.id,
@@ -238,6 +260,11 @@ export async function agentHeartbeat(input: {
         localIps.length ? localIps.join(", ") : null,
         network?.linkMode?.trim() || null,
         network?.launcherVersion?.trim() || null,
+        perfJson,
+        Number.isFinite(Number(perf?.networkMs)) ? Math.round(Number(perf?.networkMs)) : null,
+        Number.isFinite(Number(perf?.gpuUtil)) ? Math.round(Number(perf?.gpuUtil)) : null,
+        Number.isFinite(Number(perf?.gpuTempC)) ? Math.round(Number(perf?.gpuTempC)) : null,
+        perf?.engine?.trim() || null,
       ]
     );
     await client.query("COMMIT");
@@ -954,6 +981,7 @@ export async function floorLive() {
     `SELECT s.id, s.code, s.name_fa, s.station_type, s.lock_state, s.rate_per_minute,
             s.min_play_minutes,
             s.last_heartbeat_at, s.last_ip, s.last_hostname, s.local_ips, s.link_mode,
+            s.last_perf_json, s.last_network_ms, s.last_gpu_util, s.last_gpu_temp_c, s.last_perf_engine,
             s.current_session_id, gs.status AS session_status, gs.started_at, gs.charged_amount,
             gs.planned_end_at, gs.opened_by_staff,
             a.username AS account_username, a.display_name, a.credit_balance
@@ -1001,6 +1029,19 @@ export async function floorLive() {
       lastHostname: row.last_hostname,
       localIps: row.local_ips,
       linkMode: row.link_mode,
+      perfEngine: row.last_perf_engine,
+      networkMs: row.last_network_ms == null ? null : Number(row.last_network_ms),
+      gpuUtil: row.last_gpu_util == null ? null : Number(row.last_gpu_util),
+      gpuTempC: row.last_gpu_temp_c == null ? null : Number(row.last_gpu_temp_c),
+      perfSummary: (() => {
+        try {
+          if (!row.last_perf_json) return null;
+          const parsed = JSON.parse(String(row.last_perf_json));
+          return parsed?.summary || parsed?.networkLabel || null;
+        } catch {
+          return null;
+        }
+      })(),
       sessionId: row.current_session_id,
       sessionStatus: row.session_status,
       startedAt: row.started_at,

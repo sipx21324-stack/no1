@@ -24,10 +24,26 @@ export async function POST(req: Request) {
       os: String(body.os ?? "").slice(0, 40),
       localIps: Array.isArray(body.localIps) ? body.localIps.map((item: unknown) => String(item)).slice(0, 8) : [],
       linkMode: linkMode === "lan" || linkMode === "wan" || linkMode === "offline" ? linkMode : "",
-      launcherVersion: String(body.launcherVersion ?? "").slice(0, 20),
+      launcherVersion: String(body.launcherVersion ?? "").slice(0, 40),
     };
+    const perfRaw = body.perf && typeof body.perf === "object" ? (body.perf as Record<string, unknown>) : null;
+    const perf = perfRaw
+      ? {
+          engine: String(perfRaw.engine ?? "").slice(0, 20),
+          networkMs: Number.isFinite(Number(perfRaw.networkMs)) ? Number(perfRaw.networkMs) : null,
+          networkOk: Boolean(perfRaw.networkOk),
+          networkLabel: String(perfRaw.networkLabel ?? "").slice(0, 80),
+          gpuName: String(perfRaw.gpuName ?? "").slice(0, 80),
+          gpuUtil: Number.isFinite(Number(perfRaw.gpuUtil)) ? Number(perfRaw.gpuUtil) : null,
+          gpuTempC: Number.isFinite(Number(perfRaw.gpuTempC)) ? Number(perfRaw.gpuTempC) : null,
+          vramUsedMb: Number.isFinite(Number(perfRaw.vramUsedMb)) ? Number(perfRaw.vramUsedMb) : null,
+          vramTotalMb: Number.isFinite(Number(perfRaw.vramTotalMb)) ? Number(perfRaw.vramTotalMb) : null,
+          gpuLabel: String(perfRaw.gpuLabel ?? "").slice(0, 120),
+          summary: String(perfRaw.summary ?? "").slice(0, 200),
+        }
+      : undefined;
     if (action === "heartbeat" || action === "catalog") {
-      const result = await agentHeartbeat({ code, token, ip, network });
+      const result = await agentHeartbeat({ code, token, ip, network, perf });
       if (result.status === 200) {
         result.body.catalog = await catalogForStationCode(code);
       }

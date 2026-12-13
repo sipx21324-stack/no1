@@ -1,7 +1,7 @@
 {
   "server": "http://SERVER:3000",
-  "lanServer": "",
+  "lanServer": "http://SERVER:17892",
   "stationCode": "pc-01",
   "token": "REPLACE_ME",
-  "staffPin": "919763"
+  "staffPin": "000000"
 }

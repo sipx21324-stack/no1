@@ -1,9 +1,13 @@
 package club.no1.tvlauncher
 
+import android.content.BroadcastReceiver
+import android.content.Context
+import android.content.Intent
+import android.content.IntentFilter
+import android.os.Build
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
-import android.os.PowerManager
 import android.view.KeyEvent
 import android.view.View
 import android.view.WindowManager
@@ -37,26 +41,20 @@ class MainActivity : AppCompatActivity() {
     private lateinit var usernameInput: EditText
     private lateinit var passwordInput: EditText
 
-    private var cpuLock: PowerManager.WakeLock? = null
-
-    private val heartbeat = object : Runnable {
-        override fun run() {
-            scope.launch { beat() }
-            handler.postDelayed(this, 15_000)
+    private val stateReceiver = object : BroadcastReceiver() {
+        override fun onReceive(context: Context?, intent: Intent?) {
+            val json = intent?.getStringExtra(HeartbeatService.EXTRA_JSON) ?: return
+            applyServerState(JSONObject(json))
         }
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
-        if (android.os.Build.VERSION.SDK_INT >= 27) {
+        if (Build.VERSION.SDK_INT >= 27) {
             setTurnScreenOn(true)
             setShowWhenLocked(true)
         }
-        @Suppress("DEPRECATION")
-        cpuLock = (getSystemService(POWER_SERVICE) as PowerManager)
-            .newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "no1:station")
-            .apply { setReferenceCounted(false); acquire() }
         setContentView(R.layout.activity_main)
 
         lockPanel = findViewById(R.id.lockPanel)
@@ -72,8 +70,7 @@ class MainActivity : AppCompatActivity() {
             config = StationConfig.load(this)
             api = ApiClient(this, config)
         } catch (error: Exception) {
-            statusText.text = "station.json پیدا نشد: ${error.message}"
-            return
+            statusText.text = "station.json پیدا نشد — کنترل LAN هنوز فعال است: ${error.message}"
         }
 
         findViewById<Button>(R.id.loginButton).setOnClickListener { scope.launch { login() } }
@@ -81,15 +78,51 @@ class MainActivity : AppCompatActivity() {
         findViewById<Button>(R.id.endSessionButton).setOnClickListener { scope.launch { logout() } }
         findViewById<Button>(R.id.staffButton).setOnClickListener { askStaffExit() }
 
-        showLocked("تلویزیون قفل است. برای بازی وارد شوید.")
-        TvPower.wake(this)
-        handler.post(heartbeat)
+        showLocked("تلویزیون قفل است. Admin روی LAN می‌تواند باز/بسته کند.")
+        // Start heartbeat after first frame so cold-start ANR cannot kill
+        // the service before it reaches startForeground().
+        window.decorView.post {
+            LanControlServer.start(this)
+            HeartbeatService.start(this)
+            TvPower.wake(this)
+            when (LanControlServer.overrideState(this)) {
+                "open" -> applyServerState(
+                    JSONObject().put("ok", true).put("lock", false).put("displayName", "LAN").put("lan", true)
+                )
+                "locked" -> showLocked("بسته از Admin (LAN)")
+            }
+        }
+        intent?.getStringExtra(HeartbeatService.EXTRA_JSON)?.let {
+            applyServerState(JSONObject(it))
+        }
     }
 
-    override fun onDestroy() {
-        handler.removeCallbacks(heartbeat)
-        cpuLock?.let { if (it.isHeld) it.release() }
-        super.onDestroy()
+    override fun onStart() {
+        super.onStart()
+        val filter = IntentFilter(HeartbeatService.ACTION_STATE)
+        if (Build.VERSION.SDK_INT >= 33) {
+            registerReceiver(stateReceiver, filter, RECEIVER_NOT_EXPORTED)
+        } else {
+            @Suppress("UnspecifiedRegisterReceiverFlag")
+            registerReceiver(stateReceiver, filter)
+        }
+    }
+
+    override fun onStop() {
+        try {
+            unregisterReceiver(stateReceiver)
+        } catch (_: Exception) {
+        }
+        super.onStop()
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        intent.getStringExtra(HeartbeatService.EXTRA_JSON)?.let {
+            applyServerState(JSONObject(it))
+        }
+        TvPower.wake(this)
     }
 
     override fun onBackPressed() {
@@ -103,7 +136,44 @@ class MainActivity : AppCompatActivity() {
         return super.onKeyDown(keyCode, event)
     }
 
+    private fun applyServerState(result: JSONObject) {
+        updateNetwork()
+        applyCatalog(result.optJSONObject("catalog"))
+        val serverLocked = result.optBoolean("lock", true)
+        if (!serverLocked) {
+            val name = result.optString("displayName")
+            val balance = result.optLong("balance")
+            val wasLocked = locked
+            locked = false
+            lockPanel.visibility = View.GONE
+            playingPanel.visibility = View.VISIBLE
+            playingText.text = if (name.isNotBlank()) "در حال بازی · $name · مانده $balance" else "سشن از ERP باز شد"
+            statusText.text = "باز"
+            if (wasLocked) {
+                TvPower.wake(this)
+                HdmiInput.cancelPending()
+                // Overlay is owned by HeartbeatService; switch HDMI here too.
+                handler.post { HdmiInput.switchToPlaystation(this) }
+            }
+            return
+        }
+        if (!locked) {
+            val msg = result.optString("error", "از ERP قفل شد.")
+            showLocked(msg)
+            TvPower.wake(this)
+            // HeartbeatService owns overlay + leave-HDMI; avoid a second HOME race.
+        } else if (statusText.text.isNullOrBlank() || statusText.text == "تلویزیون قفل است. برای بازی وارد شوید.") {
+            // keep default locked copy unless server sent a specific error
+            val err = result.optString("error")
+            if (err.isNotBlank()) statusText.text = err
+        }
+    }
+
     private suspend fun login() {
+        if (!::api.isInitialized) {
+            showLocked("API آماده نیست — از Admin روی LAN باز کن.")
+            return
+        }
         val user = usernameInput.text.toString().trim()
         val pass = passwordInput.text.toString()
         val result = withContext(Dispatchers.IO) {
@@ -113,48 +183,19 @@ class MainActivity : AppCompatActivity() {
             )
         }
         passwordInput.setText("")
-        updateNetwork()
-        applyCatalog(result.optJSONObject("catalog"))
-        if (result.optInt("_status") == 200 && result.optBoolean("lock") == false) {
-            locked = false
-            TvPower.wake(this)
-            lockPanel.visibility = View.GONE
-            playingPanel.visibility = View.VISIBLE
-            val balance = result.optLong("balance")
-            val name = result.optString("displayName", user)
-            playingText.text = "در حال بازی · $name · مانده $balance"
-            statusText.text = "باز"
-            return
+        applyServerState(result)
+        if (result.optInt("_status") != 200 || result.optBoolean("lock", true)) {
+            showLocked(result.optString("error", "ورود انجام نشد"))
         }
-        showLocked(result.optString("error", "ورود انجام نشد"))
     }
 
     private suspend fun logout() {
-        withContext(Dispatchers.IO) { api.post("logout") }
-        showLocked("تلویزیون قفل شد و به خواب رفت.")
-        TvPower.sleep(this)
-    }
-
-    private suspend fun beat() {
-        val result = withContext(Dispatchers.IO) { api.post("heartbeat") }
-        updateNetwork()
-        applyCatalog(result.optJSONObject("catalog"))
-        val serverLocked = result.optBoolean("lock", true)
-        if (!serverLocked) {
-            val name = result.optString("displayName")
-            val balance = result.optLong("balance")
-            if (locked) TvPower.wake(this)
-            locked = false
-            lockPanel.visibility = View.GONE
-            playingPanel.visibility = View.VISIBLE
-            playingText.text = if (name.isNotBlank()) "در حال بازی · $name · مانده $balance" else "سشن از ERP باز شد"
-            statusText.text = "باز"
-            return
+        LanControlServer.applyOverride(this, locked = true)
+        if (::api.isInitialized) {
+            withContext(Dispatchers.IO) { api.post("logout") }
         }
-        if (!locked) {
-            showLocked(result.optString("error", "شارژ تمام شد یا سشن بسته شد."))
-            TvPower.sleep(this)
-        }
+        showLocked("قفل شد.")
+        TvPower.wake(this)
     }
 
     private fun showLocked(message: String) {
@@ -166,6 +207,7 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun updateNetwork() {
+        if (!::api.isInitialized || !::config.isInitialized) return
         val ips = api.localIps().joinToString(", ").ifBlank { "—" }
         val mode = when (api.linkMode) {
             "lan" -> "شبکه داخلی"
@@ -197,6 +239,10 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun askStaffExit() {
+        if (!::config.isInitialized) {
+            Toast.makeText(this, "station.json نیست", Toast.LENGTH_SHORT).show()
+            return
+        }
         val input = EditText(this).apply {
             hint = getString(R.string.staff_pin_hint)
             inputType = android.text.InputType.TYPE_CLASS_TEXT or android.text.InputType.TYPE_TEXT_VARIATION_PASSWORD
@@ -206,6 +252,7 @@ class MainActivity : AppCompatActivity() {
             .setView(input)
             .setPositiveButton(R.string.confirm) { _, _ ->
                 if (input.text.toString() == config.staffPin) {
+                    stopService(Intent(this, HeartbeatService::class.java))
                     finishAffinity()
                 } else {
                     Toast.makeText(this, "رمز اشتباه است", Toast.LENGTH_SHORT).show()

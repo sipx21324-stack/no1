@@ -250,7 +250,14 @@ function Send-Heartbeat {
   $result = Invoke-No1 @{ action = "heartbeat"; stationCode = [string]$Config.stationCode; token = [string]$Config.token }
   if ($result.status -ne 200) { return }
   Apply-Catalog $result.body.catalog
-  if ($result.body.lock -and -not $script:locked) {
+  # Match Android TV: staff open/close from ERP is applied on heartbeat.
+  if ($result.body.lock -eq $false) {
+    if ($script:locked) {
+      Hide-ForPlay "Playing. Balance: $($result.body.balance)"
+    } else {
+      $status.Text = "Playing. Balance: $($result.body.balance)"
+    }
+  } elseif (-not $script:locked) {
     Show-Lock "Session ended. This PC is locked."
   }
 }
